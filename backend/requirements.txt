@@ -5,3 +5,7 @@ python-multipart
 opencv-python-headless
 paddlepaddle
 paddleocr
+sqlalchemy
+pyjwt
+passlib[bcrypt]
+reportlab

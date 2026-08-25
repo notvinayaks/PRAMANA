@@ -1,5 +1,5 @@
 from typing import Dict, Tuple, List
-from .models import NormalizedEvidenceItem
+from engine.models import NormalizedEvidenceItem
 
 def evaluate_rules(evidence: Dict[str, NormalizedEvidenceItem]) -> Tuple[bool, bool, bool, List[str]]:
     feedback = []

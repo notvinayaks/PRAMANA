@@ -5,10 +5,10 @@ import uuid
 import re
 from typing import Dict, Any
 from paddleocr import PaddleOCR
-from .models import VisualProof, NormalizedEvidenceItem
+from engine.models import VisualProof, NormalizedEvidenceItem
 
 # Initialize OCR engine once (CPU mode is lighter for local testing)
-ocr_engine = PaddleOCR(use_angle_cls=True, lang='en', use_gpu=False, show_log=False)
+ocr_engine = PaddleOCR(use_angle_cls=True, lang='en')
 
 def apply_dot_matrix_dilation(img: np.ndarray) -> np.ndarray:
     # Convert to grayscale
@@ -105,7 +105,7 @@ def process_image(image_bytes: bytes) -> Dict[str, NormalizedEvidenceItem]:
     
     # Run PaddleOCR
     # result is a list of lines, each line is [box, (text, score)]
-    result = ocr_engine.ocr(processed_img, cls=True)
+    result = ocr_engine.ocr(processed_img)
     
     # Parse the results into the Data Contract
     evidence = parse_extracted_text(result, image_hash)
