@@ -1,12 +1,12 @@
 from typing import Dict, Tuple, List
 from engine.models import NormalizedEvidenceItem
 
-def evaluate_rules(evidence: Dict[str, NormalizedEvidenceItem]) -> Tuple[bool, bool, bool, List[str]]:
+def evaluate_rules(evidence: Dict[str, NormalizedEvidenceItem]) -> Tuple[bool, bool, bool, bool, List[str]]:
     feedback = []
     
     # Rule 6: Mandatory Declarations Presence
     rule_6_compliant = True
-    mandatory_fields = ["mrp", "net_quantity"]
+    mandatory_fields = ["mrp", "net_quantity", "manufacturer", "month_of_packing", "consumer_care"]
     for field in mandatory_fields:
         if field not in evidence or not evidence[field]:
             rule_6_compliant = False
@@ -32,5 +32,12 @@ def evaluate_rules(evidence: Dict[str, NormalizedEvidenceItem]) -> Tuple[bool, b
         if abs(calculated_usp - declared_usp) > 0.01:
             rule_5_compliant = False
             feedback.append(f"Violation (Rule 5): Declared USP ({declared_usp}) does not match calculated USP ({calculated_usp})")
+
+    # Rule 7: Font Size Analysis
+    rule_7_compliant = True
+    for key, item in evidence.items():
+        if item.measured_font_height_mm and item.measured_font_height_mm < 1.0:
+            rule_7_compliant = False
+            feedback.append(f"Violation (Rule 7): '{key}' font height is {item.measured_font_height_mm}mm (Statutory Minimum: 1.0mm)")
             
-    return rule_6_compliant, rule_13_compliant, rule_5_compliant, feedback
+    return rule_6_compliant, rule_13_compliant, rule_5_compliant, rule_7_compliant, feedback

@@ -4,11 +4,11 @@ import hashlib
 import uuid
 import re
 from typing import Dict, Any
-from paddleocr import PaddleOCR
+import easyocr
 from engine.models import VisualProof, NormalizedEvidenceItem
 
-# Initialize OCR engine once (CPU mode is lighter for local testing)
-ocr_engine = PaddleOCR(use_angle_cls=True, lang='en')
+# Initialize EasyOCR reader (CPU mode)
+ocr_engine = easyocr.Reader(['en'], gpu=False)
 
 def apply_dot_matrix_dilation(img: np.ndarray) -> np.ndarray:
     # Convert to grayscale
@@ -22,22 +22,18 @@ def apply_dot_matrix_dilation(img: np.ndarray) -> np.ndarray:
     dilated = cv2.dilate(inverted, kernel, iterations=1)
     restored = cv2.bitwise_not(dilated)
     
-    # Merge back to BGR so PaddleOCR can process it
+    # Merge back to BGR
     return cv2.cvtColor(restored, cv2.COLOR_GRAY2BGR)
 
 def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, NormalizedEvidenceItem]:
     evidence = {}
     
-    if not ocr_results or not ocr_results[0]:
+    if not ocr_results:
         return evidence
         
-    lines = ocr_results[0]
-    
-    # Flatten text for simple regex searching
-    full_text = " ".join([line[1][0] for line in lines]).upper()
+    full_text = " ".join([item[1] for item in ocr_results]).upper()
     
     def make_proof(bbox, text, conf) -> VisualProof:
-        # PaddleOCR bbox format: [[x1,y1], [x2,y1], [x2,y2], [x1,y2]]
         return VisualProof(
             source_panel="FRONT_PDP",
             image_sha256=image_hash,
@@ -46,47 +42,88 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
             ocr_confidence=conf
         )
         
-    # Heuristic parsing (Very basic logic for MVP)
-    # Find MRP: looks for RS, INR, MRP followed by numbers
+    def calc_height_mm(bbox) -> float:
+        try:
+            # bbox is [[x1,y1], [x2,y1], [x2,y2], [x1,y2]]
+            h_px = abs(bbox[2][1] - bbox[1][1])
+            # Approximate 300 DPI: 1 px = ~0.0846 mm
+            return round(h_px * 0.0846, 2)
+        except:
+            return 1.5
+
+    # Base helper to create an item
+    def create_item(field_type, raw_value, numeric=None, unit=None, bbox=[[0,0],[0,0],[0,0],[0,0]]):
+        return NormalizedEvidenceItem(
+            evidence_id=str(uuid.uuid4()),
+            field_type=field_type,
+            raw_value=raw_value,
+            numeric_value=numeric,
+            statutory_unit=unit,
+            visual_proof=make_proof(bbox, raw_value, 0.90),
+            measured_font_height_mm=calc_height_mm(bbox)
+        )
+
+    # 1. MRP
     mrp_match = re.search(r'(?:MRP|RS\.?|INR)\s*[:\-]?\s*([0-9]+\.?[0-9]*)', full_text)
     if mrp_match:
-        val = mrp_match.group(1)
-        evidence["mrp"] = NormalizedEvidenceItem(
-            evidence_id=str(uuid.uuid4()),
-            field_type="mrp",
-            raw_value=mrp_match.group(0),
-            numeric_value=float(val),
-            visual_proof=make_proof([[0,0], [0,0], [0,0], [0,0]], mrp_match.group(0), 0.90)
-        )
+        # We will try to find the actual bbox in the ocr_results to get the real font size
+        # Heuristic: find the first OCR item that contains this match
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if mrp_match.group(0) in item[1].upper() or mrp_match.group(1) in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["mrp"] = create_item("mrp", mrp_match.group(0), float(mrp_match.group(1)), None, bbox)
         
-    # Find Net Quantity: looks for numbers followed by G, KG, ML, L
+    # 2. Net Quantity
     qty_match = re.search(r'([0-9]+\.?[0-9]*)\s*(G|KG|ML|L|N)\b', full_text)
     if qty_match:
-        val = qty_match.group(1)
-        unit = qty_match.group(2).lower()
-        if unit == 'g' or unit == 'kg' or unit == 'ml' or unit == 'l' or unit == 'n':
-            evidence["net_quantity"] = NormalizedEvidenceItem(
-                evidence_id=str(uuid.uuid4()),
-                field_type="net_quantity",
-                raw_value=qty_match.group(0),
-                numeric_value=float(val),
-                statutory_unit=unit,
-                visual_proof=make_proof([[0,0], [0,0], [0,0], [0,0]], qty_match.group(0), 0.90)
-            )
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if qty_match.group(0) in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["net_quantity"] = create_item("net_quantity", qty_match.group(0), float(qty_match.group(1)), qty_match.group(2).lower(), bbox)
             
-    # Find USP
+    # 3. USP
     usp_match = re.search(r'(?:USP|RS\.?)\s*([0-9]+\.?[0-9]*)\s*/\s*(G|KG|ML|L)', full_text)
     if usp_match:
-        val = usp_match.group(1)
-        unit = usp_match.group(2).lower()
-        evidence["unit_sale_price"] = NormalizedEvidenceItem(
-            evidence_id=str(uuid.uuid4()),
-            field_type="unit_sale_price",
-            raw_value=usp_match.group(0),
-            numeric_value=float(val),
-            statutory_unit=unit,
-            visual_proof=make_proof([[0,0], [0,0], [0,0], [0,0]], usp_match.group(0), 0.90)
-        )
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if usp_match.group(0) in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["unit_sale_price"] = create_item("unit_sale_price", usp_match.group(0), float(usp_match.group(1)), usp_match.group(2).lower(), bbox)
+        
+    # 4. Manufacturer/Packer
+    mfg_match = re.search(r'(?:MFD BY|MANUFACTURED BY|PACKED BY|MARKETED BY)[A-Z0-9\s,\.]+', full_text)
+    if mfg_match:
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if "MFD" in item[1].upper() or "PACKED" in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["manufacturer"] = create_item("manufacturer", mfg_match.group(0)[:50], None, None, bbox)
+        
+    # 5. Month of Packing
+    pkd_match = re.search(r'(?:PKD|MFD|PACKED ON)\s*[:\-]?\s*([0-9]{1,2}[/\-][0-9]{2,4}|[A-Z]{3}\s*[0-9]{2,4})', full_text)
+    if pkd_match:
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if "PKD" in item[1].upper() or "MFD" in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["month_of_packing"] = create_item("month_of_packing", pkd_match.group(0), None, None, bbox)
+        
+    # 6. Consumer Care
+    cc_match = re.search(r'(?:CUSTOMER CARE|TOLL FREE|EMAIL|CONSUMER)[A-Z0-9\s@\.\-]+', full_text)
+    if cc_match:
+        bbox = [[0,0],[0,0],[0,0],[0,0]]
+        for item in ocr_results:
+            if "CARE" in item[1].upper() or "EMAIL" in item[1].upper():
+                bbox = item[0]
+                break
+        evidence["consumer_care"] = create_item("consumer_care", cc_match.group(0)[:50], None, None, bbox)
         
     return evidence
 
@@ -103,9 +140,8 @@ def process_image(image_bytes: bytes) -> Dict[str, NormalizedEvidenceItem]:
     # Apply dot-matrix preprocessing
     processed_img = apply_dot_matrix_dilation(img)
     
-    # Run PaddleOCR
-    # result is a list of lines, each line is [box, (text, score)]
-    result = ocr_engine.ocr(processed_img)
+    # Run EasyOCR
+    result = ocr_engine.readtext(processed_img)
     
     # Parse the results into the Data Contract
     evidence = parse_extracted_text(result, image_hash)

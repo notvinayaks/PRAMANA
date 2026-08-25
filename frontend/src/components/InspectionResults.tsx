@@ -24,7 +24,7 @@ export default function InspectionResults({ results }: { results: any }) {
           <div className={`p-4 rounded-lg border flex items-center justify-between ${getStatusColor(results.rule_6_compliant)}`}>
             <div>
               <p className="font-bold text-gray-800">Rule 6: Mandatory Declarations</p>
-              <p className="text-sm text-gray-600 mt-1">MRP, Net Quantity presence</p>
+              <p className="text-sm text-gray-600 mt-1">Checks for MRP, Qty, Mfd, PKD, Consumer Care</p>
             </div>
             {getStatusIcon(results.rule_6_compliant)}
           </div>
@@ -43,6 +43,14 @@ export default function InspectionResults({ results }: { results: any }) {
               <p className="text-sm text-gray-600 mt-1">Cross-checking USP = MRP / Qty</p>
             </div>
             {getStatusIcon(results.rule_5_compliant)}
+          </div>
+
+          <div className={`p-4 rounded-lg border flex items-center justify-between ${getStatusColor(results.rule_7_compliant)}`}>
+            <div>
+              <p className="font-bold text-gray-800">Rule 7: Font Size Analysis</p>
+              <p className="text-sm text-gray-600 mt-1">Legibility check: Font height must be {'>'}= 1.0mm</p>
+            </div>
+            {getStatusIcon(results.rule_7_compliant)}
           </div>
         </div>
       </div>
@@ -77,6 +85,20 @@ export default function InspectionResults({ results }: { results: any }) {
           <div className="p-3 bg-gray-50 rounded-lg border border-gray-200 col-span-2">
             <p className="text-xs text-gray-500 uppercase font-bold">Unit Sale Price (USP)</p>
             <p className="text-lg font-bold text-gray-900 mt-1">{results.unit_sale_price?.raw_value || 'N/A'}</p>
+          </div>
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200 col-span-2">
+            <p className="text-xs text-gray-500 uppercase font-bold">Manufacturer / Packer</p>
+            <p className="text-sm font-semibold text-gray-900 mt-1">{results.manufacturer?.raw_value || 'N/A'}</p>
+          </div>
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+            <p className="text-xs text-gray-500 uppercase font-bold">Month of Packing</p>
+            <p className="text-sm font-semibold text-gray-900 mt-1">{results.month_of_packing?.raw_value || 'N/A'}</p>
+          </div>
+          <div className="p-3 bg-gray-50 rounded-lg border border-gray-200">
+            <p className="text-xs text-gray-500 uppercase font-bold">Consumer Care</p>
+            <p className="text-sm font-semibold text-gray-900 mt-1 truncate" title={results.consumer_care?.raw_value || ''}>
+              {results.consumer_care?.raw_value || 'N/A'}
+            </p>
           </div>
         </div>
       </div>

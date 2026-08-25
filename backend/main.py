@@ -57,12 +57,30 @@ async def inspect_package(
     image_bytes = await image.read()
     evidence = process_image(image_bytes)
     
-    is_compliant, r6, r13, feedback = evaluate_rules(evidence)
+    rule_6, rule_13, rule_5, rule_7, feedback = evaluate_rules(evidence)
     
+    is_compliant = len(feedback) == 0
     inspection_id = str(uuid.uuid4())
     timestamp = datetime.utcnow().isoformat() + "Z"
     
-    # Save to Repository
+    response_data = {
+        "id": inspection_id,
+        "timestamp": timestamp,
+        "is_compliant": is_compliant,
+        "mrp": evidence.get("mrp"),
+        "net_quantity": evidence.get("net_quantity"),
+        "unit_sale_price": evidence.get("unit_sale_price"),
+        "manufacturer": evidence.get("manufacturer"),
+        "month_of_packing": evidence.get("month_of_packing"),
+        "consumer_care": evidence.get("consumer_care"),
+        "rule_6_compliant": rule_6,
+        "rule_13_compliant": rule_13,
+        "rule_5_compliant": rule_5,
+        "rule_7_compliant": rule_7,
+        "feedback": feedback
+    }
+    
+    # Store in database
     db_record = InspectionRecord(
         id=inspection_id,
         officer_id=current_user.id,
@@ -72,15 +90,7 @@ async def inspect_package(
     db.add(db_record)
     db.commit()
     
-    return InspectionResponse(
-        id=inspection_id,
-        timestamp=timestamp,
-        is_compliant=is_compliant,
-        rule_6_passed=r6,
-        rule_13_passed=r13,
-        evidence=evidence,
-        violations=feedback
-    )
+    return InspectionResponse(**response_data)
 
 @app.get("/api/inspections")
 def get_inspections(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -111,10 +121,17 @@ def get_inspection_pdf(inspection_id: str, db: Session = Depends(get_db), curren
         id=record.id,
         timestamp=record.timestamp.isoformat() if hasattr(record.timestamp, 'isoformat') else str(record.timestamp),
         is_compliant=record.is_compliant,
-        rule_6_passed=True,
-        rule_13_passed=True,
-        evidence={},
-        violations=json.loads(record.violations) if record.violations else []
+        mrp=None,
+        net_quantity=None,
+        unit_sale_price=None,
+        manufacturer=None,
+        month_of_packing=None,
+        consumer_care=None,
+        rule_6_compliant=True,
+        rule_13_compliant=True,
+        rule_5_compliant=True,
+        rule_7_compliant=True,
+        feedback=json.loads(record.violations) if record.violations else []
     )
     
     pdf_bytes = generate_inspection_pdf(dummy_response)

@@ -22,26 +22,36 @@ def generate_inspection_pdf(inspection: InspectionResponse) -> bytes:
     y -= 20
     
     c.setFont("Helvetica", 12)
-    if not inspection.violations:
-        c.drawString(120, y, "None. The product complies with Rules 5, 6, 7 and 13.")
+    if not inspection.feedback:
+        c.drawString(120, y, "None. The product complies with all evaluated Rules (5, 6, 7, 13).")
     else:
-        for v in inspection.violations:
-            c.drawString(120, y, f"- {v}")
+        for v in inspection.feedback:
+            # simple text wrapping workaround by taking substrings
+            c.drawString(120, y, f"- {v[:80]}")
             y -= 20
             if y < 100:
                 c.showPage()
                 c.setFont("Helvetica", 12)
                 y = 750
     
-    y -= 20
+    y -= 30
     c.setFont("Helvetica-Bold", 14)
     c.drawString(100, y, "Extracted Evidence:")
     y -= 20
     c.setFont("Helvetica", 10)
     
-    for key, ev in inspection.evidence.items():
+    evidence_fields = {
+        "MRP": inspection.mrp,
+        "Net Quantity": inspection.net_quantity,
+        "Unit Sale Price": inspection.unit_sale_price,
+        "Manufacturer": inspection.manufacturer,
+        "Month of Packing": inspection.month_of_packing,
+        "Consumer Care": inspection.consumer_care,
+    }
+    
+    for key, ev in evidence_fields.items():
         if ev:
-            c.drawString(120, y, f"{key.upper()}: {ev.raw_value} (Normalized: {ev.numeric_value} {ev.statutory_unit or ''})")
+            c.drawString(120, y, f"{key}: {ev.raw_value} (Font height: {ev.measured_font_height_mm}mm)")
             y -= 15
             
     c.showPage()

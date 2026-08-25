@@ -20,10 +20,17 @@ class NormalizedEvidenceItem(BaseModel):
     officer_override_value: Optional[str] = None
 
 class InspectionResponse(BaseModel):
+    id: str
+    timestamp: str
+    is_compliant: bool
     mrp: Optional[NormalizedEvidenceItem]
     net_quantity: Optional[NormalizedEvidenceItem]
     unit_sale_price: Optional[NormalizedEvidenceItem]
+    manufacturer: Optional[NormalizedEvidenceItem] = None
+    month_of_packing: Optional[NormalizedEvidenceItem] = None
+    consumer_care: Optional[NormalizedEvidenceItem] = None
     rule_6_compliant: bool
     rule_13_compliant: bool
     rule_5_compliant: bool
+    rule_7_compliant: bool = True
     feedback: List[str]
