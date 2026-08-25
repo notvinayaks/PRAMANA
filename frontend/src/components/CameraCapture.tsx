@@ -3,7 +3,7 @@
 import { useState, useRef } from 'react';
 import { Camera, Upload, Image as ImageIcon } from 'lucide-react';
 
-export default function CameraCapture({ onCapture }: { onCapture: (file: File) => void }) {
+export default function CameraCapture({ onCapture, isLoading }: { onCapture: (file: File) => void, isLoading?: boolean }) {
   const [preview, setPreview] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -19,7 +19,13 @@ export default function CameraCapture({ onCapture }: { onCapture: (file: File) =
     <div className="w-full bg-white rounded-xl shadow-sm border border-gray-100 p-6 flex flex-col items-center">
       <h2 className="text-xl font-bold mb-4 text-gray-800">Scan Package</h2>
       
-      {preview ? (
+      {isLoading ? (
+        <div className="w-full max-w-sm h-64 border-2 border-gray-200 rounded-xl flex flex-col items-center justify-center bg-gray-50">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mb-3"></div>
+          <p className="text-gray-600 font-medium">Scanning Package...</p>
+          <p className="text-sm text-gray-400 mt-1">Analyzing rules and extracting evidence</p>
+        </div>
+      ) : preview ? (
         <div className="relative w-full max-w-sm rounded-lg overflow-hidden border border-gray-200">
           <img src={preview} alt="Captured preview" className="w-full h-auto object-cover" />
           <button 
