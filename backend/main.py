@@ -1,5 +1,6 @@
 import uuid
 import json
+import os
 from datetime import datetime
 from fastapi import FastAPI, File, UploadFile, Depends, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -63,10 +64,16 @@ async def inspect_package(
     inspection_id = str(uuid.uuid4())
     timestamp = datetime.utcnow().isoformat() + "Z"
     
+    image_path = os.path.join("uploads", f"{inspection_id}.jpg")
+    os.makedirs("uploads", exist_ok=True)
+    with open(image_path, "wb") as f:
+        f.write(image_bytes)
+    
     response_data = {
         "id": inspection_id,
         "timestamp": timestamp,
         "is_compliant": is_compliant,
+        "image_path": image_path,
         "mrp": evidence.get("mrp"),
         "net_quantity": evidence.get("net_quantity"),
         "unit_sale_price": evidence.get("unit_sale_price"),
@@ -81,11 +88,15 @@ async def inspect_package(
     }
     
     # Store in database
+    evidence_dict = {k: v.dict() for k, v in evidence.items() if v}
+    
     db_record = InspectionRecord(
         id=inspection_id,
         officer_id=current_user.id,
         is_compliant=is_compliant,
-        violations=json.dumps(feedback)
+        violations=json.dumps(feedback),
+        evidence_json=json.dumps(evidence_dict),
+        image_path=image_path
     )
     db.add(db_record)
     db.commit()
@@ -114,19 +125,20 @@ def get_inspection_pdf(inspection_id: str, db: Session = Depends(get_db), curren
     if not record:
         raise HTTPException(status_code=404, detail="Inspection not found")
         
-    # Reconstruct a mock InspectionResponse to pass to the PDF generator (since we didn't persist all evidence for simplicity)
-    # For a real production app, we would store the `evidence` JSON blob in the DB as well.
-    # To satisfy the hackathon requirement quickly, we'll generate the PDF using basic info.
+    # Reconstruct a real InspectionResponse to pass to the PDF generator
+    evidence_data = json.loads(record.evidence_json) if record.evidence_json else {}
+    
     dummy_response = InspectionResponse(
         id=record.id,
         timestamp=record.timestamp.isoformat() if hasattr(record.timestamp, 'isoformat') else str(record.timestamp),
         is_compliant=record.is_compliant,
-        mrp=None,
-        net_quantity=None,
-        unit_sale_price=None,
-        manufacturer=None,
-        month_of_packing=None,
-        consumer_care=None,
+        image_path=record.image_path,
+        mrp=evidence_data.get("mrp"),
+        net_quantity=evidence_data.get("net_quantity"),
+        unit_sale_price=evidence_data.get("unit_sale_price"),
+        manufacturer=evidence_data.get("manufacturer"),
+        month_of_packing=evidence_data.get("month_of_packing"),
+        consumer_care=evidence_data.get("consumer_care"),
         rule_6_compliant=True,
         rule_13_compliant=True,
         rule_5_compliant=True,

@@ -10,21 +10,6 @@ from engine.models import VisualProof, NormalizedEvidenceItem
 # Initialize EasyOCR reader (CPU mode)
 ocr_engine = easyocr.Reader(['en'], gpu=False)
 
-def apply_dot_matrix_dilation(img: np.ndarray) -> np.ndarray:
-    # Convert to grayscale
-    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-    
-    # Create an elliptical kernel for dot matrix bridging
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    
-    # Dilate to connect broken ink dots
-    inverted = cv2.bitwise_not(gray)
-    dilated = cv2.dilate(inverted, kernel, iterations=1)
-    restored = cv2.bitwise_not(dilated)
-    
-    # Merge back to BGR
-    return cv2.cvtColor(restored, cv2.COLOR_GRAY2BGR)
-
 def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, NormalizedEvidenceItem]:
     evidence = {}
     
@@ -32,6 +17,7 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
         return evidence
         
     full_text = " ".join([item[1] for item in ocr_results]).upper()
+    no_space_text = full_text.replace(' ', '')
     
     def make_proof(bbox, text, conf) -> VisualProof:
         return VisualProof(
@@ -44,14 +30,11 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
         
     def calc_height_mm(bbox) -> float:
         try:
-            # bbox is [[x1,y1], [x2,y1], [x2,y2], [x1,y2]]
             h_px = abs(bbox[2][1] - bbox[1][1])
-            # Approximate 300 DPI: 1 px = ~0.0846 mm
             return round(h_px * 0.0846, 2)
         except:
             return 1.5
 
-    # Base helper to create an item
     def create_item(field_type, raw_value, numeric=None, unit=None, bbox=[[0,0],[0,0],[0,0],[0,0]]):
         return NormalizedEvidenceItem(
             evidence_id=str(uuid.uuid4()),
@@ -63,89 +46,84 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
             measured_font_height_mm=calc_height_mm(bbox)
         )
 
-    # 1. MRP (Handle M.R.P., M R P, RS, INR, etc)
-    mrp_match = re.search(r'(?:M\.?R\.?P\.?|RS\.?|INR|₹)\s*[:\-]?\s*(?:RS\.?)?\s*([0-9]+\.?[0-9]*)', full_text.replace(' ', ''))
-    if not mrp_match:
-        # fallback with spaces
-        mrp_match = re.search(r'(?:MRP|RS|INR)\s*[:\-]?\s*([0-9]+\.?[0-9]*)', full_text)
-        
+    # 1. MRP
+    mrp_match = re.search(r'(?:MRP|MR\.P|M\.R\.P|RS|INR|₹)[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)', no_space_text)
     if mrp_match:
+        val_str = mrp_match.group(1)
         bbox = [[0,0],[0,0],[0,0],[0,0]]
         for item in ocr_results:
-            text_upper = item[1].upper().replace(' ', '')
-            if 'MRP' in text_upper or 'RS' in text_upper or mrp_match.group(1) in text_upper:
+            if val_str in item[1].replace(' ', ''):
                 bbox = item[0]
                 break
-        evidence["mrp"] = create_item("mrp", mrp_match.group(0), float(mrp_match.group(1)), None, bbox)
+        evidence["mrp"] = create_item("mrp", mrp_match.group(0), float(val_str), None, bbox)
         
-    # 2. Net Quantity (Handle NET WT, QTY, etc)
-    qty_match = re.search(r'(?:NET|WT|QTY|QUANTITY)?\s*[:\-]?\s*([0-9]+\.?[0-9]*)\s*(G|KG|ML|L|N)\b', full_text)
+    # 2. Net Quantity
+    qty_match = re.search(r'(?:NET|WT|QTY|WEIGHT|VOLUME|CONTENT)?[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)(G|KG|ML|L|N)(?![A-Z])', no_space_text)
     if qty_match:
+        val_str = qty_match.group(1)
+        unit = qty_match.group(2).lower()
         bbox = [[0,0],[0,0],[0,0],[0,0]]
         for item in ocr_results:
-            if qty_match.group(1) in item[1].upper():
+            if val_str in item[1].replace(' ', ''):
                 bbox = item[0]
                 break
-        evidence["net_quantity"] = create_item("net_quantity", qty_match.group(0), float(qty_match.group(1)), qty_match.group(2).lower(), bbox)
+        evidence["net_quantity"] = create_item("net_quantity", qty_match.group(0), float(val_str), unit, bbox)
             
     # 3. USP
-    usp_match = re.search(r'(?:USP|RS\.?|UNIT SALE PRICE)\s*[:\-]?\s*([0-9]+\.?[0-9]*)\s*/\s*(G|KG|ML|L)', full_text)
+    usp_match = re.search(r'(?:USP|RS\.?|UNITSALEPRICE)[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)/(G|KG|ML|L)(?![A-Z])', no_space_text)
     if usp_match:
+        val_str = usp_match.group(1)
         bbox = [[0,0],[0,0],[0,0],[0,0]]
         for item in ocr_results:
-            if usp_match.group(1) in item[1].upper():
+            if val_str in item[1].replace(' ', ''):
                 bbox = item[0]
                 break
-        evidence["unit_sale_price"] = create_item("unit_sale_price", usp_match.group(0), float(usp_match.group(1)), usp_match.group(2).lower(), bbox)
+        evidence["unit_sale_price"] = create_item("unit_sale_price", usp_match.group(0), float(val_str), usp_match.group(2).lower(), bbox)
         
-    # 4. Manufacturer/Packer
-    mfg_match = re.search(r'(?:MFD|MANUFACTURED|PACKED|MARKETED)[A-Z0-9\s,\.\-]+(?:LTD|LIMITED|INC|CO|COMPANY)', full_text)
-    if not mfg_match:
-        mfg_match = re.search(r'(?:MFD BY|PACKED BY)[A-Z0-9\s,\.]+', full_text)
-        
-    if mfg_match:
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if "MFD" in item[1].upper() or "PACKED" in item[1].upper() or "LTD" in item[1].upper():
-                bbox = item[0]
-                break
-        evidence["manufacturer"] = create_item("manufacturer", mfg_match.group(0)[:80], None, None, bbox)
+    # 4. Manufacturer/Packer (Aggregated by keywords)
+    mfg_text = []
+    mfg_bbox = None
+    for item in ocr_results:
+        text = item[1].upper()
+        if any(kw in text for kw in ["MFD", "MANUFACTUR", "PACKED", "MARKETED", "LTD", "PVT", "LIMITED"]):
+            mfg_text.append(text)
+            if not mfg_bbox: mfg_bbox = item[0]
+    if mfg_text:
+        evidence["manufacturer"] = create_item("manufacturer", " ".join(mfg_text)[:100], None, None, mfg_bbox)
         
     # 5. Month of Packing
-    pkd_match = re.search(r'(?:PKD|MFD|PACKED ON|DATE|USE BY|EXP)\s*[:\-]?\s*([0-9]{1,2}[/\-\.][0-9]{2,4}|[A-Z]{3}\s*[0-9]{2,4})', full_text)
+    pkd_match = re.search(r'(?:PKD|MFD|PACKEDON|DATE|USEBY|EXP)[A-Z\.\:\-\=]*([0-9]{1,2}[/\-\.][0-9]{2,4}|[A-Z]{3}[0-9]{2,4})', no_space_text)
     if pkd_match:
+        val_str = pkd_match.group(1)
         bbox = [[0,0],[0,0],[0,0],[0,0]]
         for item in ocr_results:
-            if pkd_match.group(1) in item[1].upper():
+            if val_str in item[1].replace(' ', ''):
                 bbox = item[0]
                 break
         evidence["month_of_packing"] = create_item("month_of_packing", pkd_match.group(0), None, None, bbox)
         
-    # 6. Consumer Care
-    cc_match = re.search(r'(?:CUSTOMER CARE|TOLL FREE|EMAIL|CONSUMER|CALL|CONTACT)[A-Z0-9\s@\.\-]+', full_text)
-    if cc_match:
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if "CARE" in item[1].upper() or "EMAIL" in item[1].upper() or "@" in item[1]:
-                bbox = item[0]
-                break
-        evidence["consumer_care"] = create_item("consumer_care", cc_match.group(0)[:60], None, None, bbox)
+    # 6. Consumer Care (Aggregated by keywords)
+    cc_text = []
+    cc_bbox = None
+    for item in ocr_results:
+        text = item[1].upper()
+        if any(kw in text for kw in ["CARE", "EMAIL", "CALL", "CONTACT", "CONSUMER", "TOLL", "@"]):
+            cc_text.append(text)
+            if not cc_bbox: cc_bbox = item[0]
+    if cc_text:
+        evidence["consumer_care"] = create_item("consumer_care", " ".join(cc_text)[:100], None, None, cc_bbox)
         
     return evidence
 
 def process_image(image_bytes: bytes) -> Dict[str, NormalizedEvidenceItem]:
     image_hash = hashlib.sha256(image_bytes).hexdigest()
-    
-    # Convert bytes to numpy array
     nparr = np.frombuffer(image_bytes, np.uint8)
     img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
     
     if img is None:
         raise ValueError("Invalid image file")
         
-    # Run EasyOCR directly on original image (dilation corrupts text for EasyOCR)
+    # Run EasyOCR
     result = ocr_engine.readtext(img)
     
-    # Parse the results into the Data Contract
-    evidence = parse_extracted_text(result, image_hash)
-    return evidence
+    return parse_extracted_text(result, image_hash)

@@ -23,6 +23,7 @@ class InspectionResponse(BaseModel):
     id: str
     timestamp: str
     is_compliant: bool
+    image_path: Optional[str] = None
     mrp: Optional[NormalizedEvidenceItem]
     net_quantity: Optional[NormalizedEvidenceItem]
     unit_sale_price: Optional[NormalizedEvidenceItem]

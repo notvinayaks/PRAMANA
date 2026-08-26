@@ -15,5 +15,6 @@ class InspectionRecord(Base):
     timestamp = Column(DateTime(timezone=True), server_default=func.now())
     officer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     is_compliant = Column(Boolean, default=False)
-    image_hash = Column(String, nullable=True)
     violations = Column(Text, nullable=True) # JSON string of violations
+    evidence_json = Column(String, nullable=True) # JSON dict of NormalizedEvidenceItem
+    image_path = Column(String, nullable=True) # Path to saved uploaded image
