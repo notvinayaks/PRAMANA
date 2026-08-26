@@ -3,9 +3,13 @@ uvicorn
 pydantic
 python-multipart
 opencv-python-headless
-paddlepaddle
-paddleocr
 sqlalchemy
 pyjwt
 passlib[bcrypt]
 reportlab
+transformers
+einops
+accelerate
+pillow
+torch
+torchvision
