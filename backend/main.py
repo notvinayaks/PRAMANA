@@ -119,6 +119,69 @@ def get_inspections(db: Session = Depends(get_db), current_user: User = Depends(
         })
     return results
 
+from pydantic import BaseModel
+from typing import Optional
+
+class EditInspectionRequest(BaseModel):
+    mrp: Optional[str] = None
+    net_quantity: Optional[str] = None
+    unit_sale_price: Optional[str] = None
+    manufacturer: Optional[str] = None
+    month_of_packing: Optional[str] = None
+    consumer_care: Optional[str] = None
+
+@app.put("/api/inspections/{inspection_id}", response_model=InspectionResponse)
+def edit_inspection(inspection_id: str, payload: EditInspectionRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    record = db.query(InspectionRecord).filter(InspectionRecord.id == inspection_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Inspection not found")
+        
+    evidence_data = json.loads(record.evidence_json) if record.evidence_json else {}
+    
+    for field, new_val in payload.dict(exclude_unset=True).items():
+        if new_val:
+            if field not in evidence_data:
+                evidence_data[field] = {
+                    "evidence_id": "manual",
+                    "field_type": field,
+                    "raw_value": new_val,
+                    "numeric_value": None,
+                    "statutory_unit": None,
+                    "visual_proof": None,
+                    "measured_font_height_mm": 2.0
+                }
+            else:
+                evidence_data[field]["raw_value"] = new_val
+                
+    from engine.models import NormalizedEvidenceItem
+    parsed_evidence = {k: NormalizedEvidenceItem(**v) for k, v in evidence_data.items()}
+    
+    rule_6, rule_13, rule_5, rule_7, feedback = evaluate_rules(parsed_evidence)
+    is_compliant = len(feedback) == 0
+    
+    record.evidence_json = json.dumps(evidence_data)
+    record.violations = json.dumps(feedback)
+    record.is_compliant = is_compliant
+    db.commit()
+    
+    return InspectionResponse(
+        id=record.id,
+        timestamp=record.timestamp.isoformat() if hasattr(record.timestamp, 'isoformat') else str(record.timestamp),
+        is_compliant=is_compliant,
+        image_path=record.image_path,
+        mrp=parsed_evidence.get("mrp"),
+        net_quantity=parsed_evidence.get("net_quantity"),
+        unit_sale_price=parsed_evidence.get("unit_sale_price"),
+        manufacturer=parsed_evidence.get("manufacturer"),
+        month_of_packing=parsed_evidence.get("month_of_packing"),
+        consumer_care=parsed_evidence.get("consumer_care"),
+        rule_6_compliant=rule_6,
+        rule_13_compliant=rule_13,
+        rule_5_compliant=rule_5,
+        rule_7_compliant=rule_7,
+        feedback=feedback
+    )
+
 @app.get("/api/inspections/{inspection_id}/pdf")
 def get_inspection_pdf(inspection_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     record = db.query(InspectionRecord).filter(InspectionRecord.id == inspection_id).first()

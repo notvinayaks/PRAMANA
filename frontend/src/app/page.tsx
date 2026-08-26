@@ -126,7 +126,7 @@ export default function Home() {
         {/* Results Component */}
         {inspectionData && (
           <div className="space-y-4">
-            <InspectionResults result={inspectionData} />
+            <InspectionResults results={inspectionData} onUpdate={setInspectionData} />
             <button
               onClick={() => downloadPDF(inspectionData.id)}
               className="w-full bg-white border border-gray-300 text-gray-700 font-medium py-3 rounded-xl shadow-sm hover:bg-gray-50 transition-colors flex justify-center items-center space-x-2"

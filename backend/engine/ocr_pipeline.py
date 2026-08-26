@@ -16,9 +16,6 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
     if not ocr_results:
         return evidence
         
-    full_text = " ".join([item[1] for item in ocr_results]).upper()
-    no_space_text = full_text.replace(' ', '')
-    
     def make_proof(bbox, text, conf) -> VisualProof:
         return VisualProof(
             source_panel="FRONT_PDP",
@@ -46,70 +43,62 @@ def parse_extracted_text(ocr_results: list, image_hash: str) -> Dict[str, Normal
             measured_font_height_mm=calc_height_mm(bbox)
         )
 
-    # 1. MRP
-    mrp_match = re.search(r'(?:MRP|MR\.P|M\.R\.P|RS|INR|₹)[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)', no_space_text)
-    if mrp_match:
-        val_str = mrp_match.group(1)
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if val_str in item[1].replace(' ', ''):
-                bbox = item[0]
-                break
-        evidence["mrp"] = create_item("mrp", mrp_match.group(0), float(val_str), None, bbox)
+    # Token Stream Analysis: Window of 3 tokens
+    for i in range(len(ocr_results)):
+        window = ocr_results[i:i+3]
+        combined_text = "".join([t[1] for t in window]).upper().replace(' ', '')
+        bbox = window[0][0]
+        raw_combined = " ".join([t[1] for t in window])
         
-    # 2. Net Quantity
-    qty_match = re.search(r'(?:NET|WT|QTY|WEIGHT|VOLUME|CONTENT)?[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)(G|KG|ML|L|N)(?![A-Z])', no_space_text)
-    if qty_match:
-        val_str = qty_match.group(1)
-        unit = qty_match.group(2).lower()
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if val_str in item[1].replace(' ', ''):
-                bbox = item[0]
-                break
-        evidence["net_quantity"] = create_item("net_quantity", qty_match.group(0), float(val_str), unit, bbox)
-            
-    # 3. USP
-    usp_match = re.search(r'(?:USP|RS\.?|UNITSALEPRICE)[A-Z\.\:\-\=]*([0-9]+\.?[0-9]*)/(G|KG|ML|L)(?![A-Z])', no_space_text)
-    if usp_match:
-        val_str = usp_match.group(1)
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if val_str in item[1].replace(' ', ''):
-                bbox = item[0]
-                break
-        evidence["unit_sale_price"] = create_item("unit_sale_price", usp_match.group(0), float(val_str), usp_match.group(2).lower(), bbox)
-        
-    # 4. Manufacturer/Packer (Aggregated by keywords)
+        # 1. Net Quantity
+        if "net_quantity" not in evidence:
+            # If the current token suggests quantity
+            if any(kw in window[0][1].upper().replace(' ','') for kw in ["NET", "WT", "QTY", "WEIGHT", "VOLUME", "CONTENT"]):
+                qty_match = re.search(r'([0-9]+\.?[0-9]*)(G|KG|ML|L|N)', combined_text)
+                if qty_match:
+                    evidence["net_quantity"] = create_item("net_quantity", raw_combined[:50], float(qty_match.group(1)), qty_match.group(2).lower(), bbox)
+            # Or if it's just a raw quantity standing alone (e.g., 120g)
+            elif "net_quantity" not in evidence:
+                alone_match = re.search(r'^([0-9]+\.?[0-9]*)(G|KG|ML|L)$', window[0][1].upper().replace(' ',''))
+                if alone_match:
+                    evidence["net_quantity"] = create_item("net_quantity", window[0][1], float(alone_match.group(1)), alone_match.group(2).lower(), bbox)
+
+        # 2. MRP
+        if "mrp" not in evidence:
+            mrp_match = re.search(r'(?:MRP|MR\.P|M\.R\.P|RS|INR|₹)[^\d]{0,5}([0-9]+\.?[0-9]*)', combined_text)
+            if mrp_match:
+                evidence["mrp"] = create_item("mrp", raw_combined[:50], float(mrp_match.group(1)), None, bbox)
+                
+        # 3. USP
+        if "unit_sale_price" not in evidence:
+            usp_match = re.search(r'(?:USP|RS)[^\d]{0,5}([0-9]+\.?[0-9]*)/(G|KG|ML|L)', combined_text)
+            if usp_match:
+                evidence["unit_sale_price"] = create_item("unit_sale_price", raw_combined[:50], float(usp_match.group(1)), usp_match.group(2).lower(), bbox)
+                
+        # 5. Month of Packing
+        if "month_of_packing" not in evidence:
+            pkd_match = re.search(r'(?:PKD|MFD|PACKEDON|DATE|USEBY|EXP)[^\d]{0,5}([0-9]{1,2}[/\-\.][0-9]{2,4}|[A-Z]{3}[0-9]{2,4})', combined_text)
+            if pkd_match:
+                evidence["month_of_packing"] = create_item("month_of_packing", raw_combined[:50], None, None, bbox)
+
+    # 4. Manufacturer & 6. Consumer Care (Aggregated globally over all tokens)
     mfg_text = []
     mfg_bbox = None
+    cc_text = []
+    cc_bbox = None
+    
     for item in ocr_results:
         text = item[1].upper()
         if any(kw in text for kw in ["MFD", "MANUFACTUR", "PACKED", "MARKETED", "LTD", "PVT", "LIMITED"]):
             mfg_text.append(text)
             if not mfg_bbox: mfg_bbox = item[0]
-    if mfg_text:
-        evidence["manufacturer"] = create_item("manufacturer", " ".join(mfg_text)[:100], None, None, mfg_bbox)
-        
-    # 5. Month of Packing
-    pkd_match = re.search(r'(?:PKD|MFD|PACKEDON|DATE|USEBY|EXP)[A-Z\.\:\-\=]*([0-9]{1,2}[/\-\.][0-9]{2,4}|[A-Z]{3}[0-9]{2,4})', no_space_text)
-    if pkd_match:
-        val_str = pkd_match.group(1)
-        bbox = [[0,0],[0,0],[0,0],[0,0]]
-        for item in ocr_results:
-            if val_str in item[1].replace(' ', ''):
-                bbox = item[0]
-                break
-        evidence["month_of_packing"] = create_item("month_of_packing", pkd_match.group(0), None, None, bbox)
-        
-    # 6. Consumer Care (Aggregated by keywords)
-    cc_text = []
-    cc_bbox = None
-    for item in ocr_results:
-        text = item[1].upper()
+            
         if any(kw in text for kw in ["CARE", "EMAIL", "CALL", "CONTACT", "CONSUMER", "TOLL", "@"]):
             cc_text.append(text)
             if not cc_bbox: cc_bbox = item[0]
+
+    if mfg_text:
+        evidence["manufacturer"] = create_item("manufacturer", " ".join(mfg_text)[:100], None, None, mfg_bbox)
     if cc_text:
         evidence["consumer_care"] = create_item("consumer_care", " ".join(cc_text)[:100], None, None, cc_bbox)
         
